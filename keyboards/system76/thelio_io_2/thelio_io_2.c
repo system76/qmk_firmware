@@ -58,9 +58,39 @@ static uint32_t fan_time = 0;
 static uint32_t unlock_time = 0;
 
 enum PowerState {
-    POWER_STATE_OFF,
-    POWER_STATE_SUSPEND,
-    POWER_STATE_ON,
+    POWER_STATE_OFF = 0,
+    POWER_STATE_SUSPEND = 1,
+    POWER_STATE_ON = 2,
+};
+#define POWER_STATES 3
+
+enum StateMode {
+    MODE_NORMAL = 0,
+    MODE_BREATHING = 1,
+};
+
+typedef struct PACKED {
+    uint8_t level;
+    uint8_t mode;
+} state_config_t;
+
+// Backlight levels for off, suspend, and on
+static state_config_t state_configs[POWER_STATES] = {
+    // Off
+    {
+        .mode = MODE_NORMAL,
+        .level = 0,
+    },
+    // Suspend
+    {
+        .mode = MODE_BREATHING,
+        .level = BACKLIGHT_LEVELS,
+    },
+    // On
+    {
+        .mode = MODE_NORMAL,
+        .level = BACKLIGHT_LEVELS,
+    }
 };
 
 const static PWMConfig PWM_CFG = {
@@ -188,23 +218,46 @@ void keyboard_pre_init_kb(void) {
     keyboard_pre_init_user();
 }
 
-bool eeprom_is_valid(void) {
-    return (
-        eeprom_read_word(((void *)EEPROM_MAGIC_ADDR)) == EEPROM_MAGIC &&
-        eeprom_read_byte(((void *)EEPROM_VERSION_ADDR)) == EEPROM_VERSION
-    );
+static uint8_t eeprom_version(void) {
+    if (eeprom_read_word(((void *)EEPROM_MAGIC_ADDR)) == EEPROM_MAGIC) {
+        return eeprom_read_byte(((void *)EEPROM_VERSION_ADDR));
+    } else {
+        return 0;
+    }
 }
 // clang-format on
 
-void eeprom_set_valid(bool valid) {
+static void eeprom_set_valid(bool valid) {
     eeprom_update_word(((void *)EEPROM_MAGIC_ADDR), valid ? EEPROM_MAGIC : 0xFFFF);
     eeprom_update_byte(((void *)EEPROM_VERSION_ADDR), valid ? EEPROM_VERSION : 0xFF);
 }
 
+static void eeprom_sync_states(bool write) {
+    if (write) {
+        eeprom_update_block((const void *)state_configs, (void *)SYSTEM76_EC_EEPROM_STATES_ADDR, SYSTEM76_EC_EEPROM_STATES_SIZE);
+    } else {
+        eeprom_read_block((void *)state_configs, (const void *)SYSTEM76_EC_EEPROM_STATES_ADDR, SYSTEM76_EC_EEPROM_STATES_SIZE);
+    }
+}
+
 void matrix_init_kb(void) {
-    if (!eeprom_is_valid()) {
-        uint8_t rev[SYSTEM76_EC_EEPROM_CASE_REV_SIZE] = { 0 };
-        system76_ec_case_rev(rev, SYSTEM76_EC_EEPROM_CASE_REV_SIZE, true);
+    uint8_t version = eeprom_version();
+    if (version == EEPROM_VERSION) {
+        // Read state config
+        eeprom_sync_states(false);
+    } else {
+        // EEPROM not initialized, set case revision to upgrade to version 1
+        if (version < 1) {
+            uint8_t rev[SYSTEM76_EC_EEPROM_CASE_REV_SIZE] = { 0 };
+            system76_ec_case_rev(rev, SYSTEM76_EC_EEPROM_CASE_REV_SIZE, true);
+        }
+
+        // Write default state config to upgrade to version 2
+        if (version < 2) {
+            eeprom_sync_states(true);
+        }
+
+        // Set valid after upgrades
         eeprom_set_valid(true);
     }
 }
@@ -292,30 +345,15 @@ static void power_task(uint32_t time) {
     }
 
     // Apply power state to LED
-    static uint8_t bl_level = 0;
-    static bool bl_breathing = false;
     if (power_state != last_power_state) {
         printf("Power state %d\n", power_state);
         last_power_state = power_state;
-
-        switch (power_state) {
-            case POWER_STATE_OFF:
-                bl_level = 0;
-                bl_breathing = false;
-                break;
-            case POWER_STATE_SUSPEND:
-                bl_level = BACKLIGHT_LEVELS;
-                bl_breathing = true;
-                break;
-            case POWER_STATE_ON:
-                bl_level = BACKLIGHT_LEVELS;
-                bl_breathing = false;
-                break;
-        }
     }
+    uint8_t bl_level = state_configs[power_state].level;
     if (bl_level != get_backlight_level()) {
         backlight_level_noeeprom(bl_level);
     }
+    bool bl_breathing = state_configs[power_state].mode == MODE_BREATHING;
     if (bl_breathing != is_breathing()) {
         if (bl_breathing) {
             breathing_enable();
@@ -458,33 +496,77 @@ bool system76_ec_fan_get_rpm(uint8_t index, uint16_t * rpm) {
     }
 }
 
-bool system76_ec_led_get_mode(uint8_t layer, uint8_t * mode, uint8_t * speed) {
-    switch (layer) {
-        case 0:
-            if (driver_suspended) {
-                *mode = 1;
-            } else {
-                *mode = 0;
-            }
-            *speed = 0;
-            return true;
-        default:
-            return false;
+bool system76_ec_led_get_value(uint8_t index, uint8_t * value, uint8_t * max_value) {
+    // The layer for these is shifted up by one because layer 0 was used for tracking suspend state
+    if (index < (CMD_LED_INDEX_LAYER + 1)) {
+        return false;
     }
+    index -= (CMD_LED_INDEX_LAYER + 1);
+    if (index < POWER_STATES) {
+        *value = state_configs[index].level;
+        *max_value = BACKLIGHT_LEVELS;
+        return true;
+    }
+    return false;
+}
+
+bool system76_ec_led_set_value(uint8_t index, uint8_t value) {
+    // The layer for these is shifted up by one because layer 0 was used for tracking suspend state
+    if (index < (CMD_LED_INDEX_LAYER + 1)) {
+        return false;
+    }
+    index -= (CMD_LED_INDEX_LAYER + 1);
+    if (index < POWER_STATES) {
+        if (value >= BACKLIGHT_LEVELS) {
+            value = BACKLIGHT_LEVELS;
+        }
+        state_configs[index].level = value;
+        return true;
+    }
+    return false;
+}
+
+bool system76_ec_led_get_mode(uint8_t layer, uint8_t * mode, uint8_t * speed) {
+    if (layer == 0) {
+        if (driver_suspended) {
+            *mode = 1;
+        } else {
+            *mode = 0;
+        }
+        *speed = 0;
+        return true;
+    } else if (layer < (POWER_STATES + 1)) {
+        // The layer for these is shifted up by one because layer 0 was used for tracking suspend state
+        layer -= 1;
+        *mode = state_configs[layer].mode;
+        *speed = 0;
+        return true;
+    }
+    return false;
 }
 
 bool system76_ec_led_set_mode(uint8_t layer, uint8_t mode, uint8_t speed) {
-    switch (layer) {
-        case 0:
-            if (mode > 0) {
-                driver_suspended = true;
-            } else {
-                driver_suspended = false;
-            }
+    if (layer == 0) {
+        if (mode > 0) {
+            driver_suspended = true;
+        } else {
+            driver_suspended = false;
+        }
+        return true;
+    } else if (layer < (POWER_STATES + 1)) {
+        // The layer for these is shifted up by one because layer 0 was used for tracking suspend state
+        layer -= 1;
+        if (mode == MODE_NORMAL || mode == MODE_BREATHING) {
+            state_configs[layer].mode = mode;
             return true;
-        default:
-            return false;
+        }
     }
+    return false;
+}
+
+bool system76_ec_led_save(void) {
+    eeprom_sync_states(true);
+    return true;
 }
 
 bool system76_ec_security_get(enum SecurityState * state) {

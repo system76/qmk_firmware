@@ -17,6 +17,9 @@
 
 #pragma once
 
+#define CMD_LED_INDEX_LAYER 0xF0
+#define CMD_LED_INDEX_ALL 0xFF
+
 enum SecurityState {
     // Default value, flashing is prevented, cannot be set with CMD_SECURITY_SET
     SECURITY_STATE_LOCK = 0,

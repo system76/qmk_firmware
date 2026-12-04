@@ -52,11 +52,13 @@
 // Bump this every time we change what we store
 // This will automatically reset the EEPROM with defaults
 // and avoid loading invalid data from the EEPROM
-#define EEPROM_VERSION 0x01
+#define EEPROM_VERSION 0x02
 #define EEPROM_VERSION_ADDR (EEPROM_MAGIC_ADDR + 2)
 // } EEPROM
 
 // System76 EC {
 #define SYSTEM76_EC_EEPROM_CASE_REV_ADDR (EEPROM_VERSION_ADDR + 1)
 #define SYSTEM76_EC_EEPROM_CASE_REV_SIZE 4
+#define SYSTEM76_EC_EEPROM_STATES_ADDR (SYSTEM76_EC_EEPROM_CASE_REV_ADDR + SYSTEM76_EC_EEPROM_CASE_REV_SIZE)
+#define SYSTEM76_EC_EEPROM_STATES_SIZE 6
 // } System76 EC

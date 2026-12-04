@@ -57,8 +57,6 @@ enum Command {
 
 bool input_disabled = false;
 
-#define CMD_LED_INDEX_ALL 0xFF
-
 static bool keymap_get(uint8_t layer, uint8_t output, uint8_t input, uint16_t *value) {
 #ifdef DYNAMIC_KEYMAP_ENABLE
     if (layer < dynamic_keymap_get_layer_count()) {
@@ -111,11 +109,23 @@ __attribute__((weak)) bool system76_ec_fan_get_rpm(uint8_t index, uint16_t * rpm
     return false;
 }
 
+__attribute__((weak)) bool system76_ec_led_get_value(uint8_t index, uint8_t * value, uint8_t * max_value) {
+    return false;
+}
+
+__attribute__((weak)) bool system76_ec_led_set_value(uint8_t index, uint8_t value) {
+    return false;
+}
+
 __attribute__((weak)) bool system76_ec_led_get_mode(uint8_t layer, uint8_t * mode, uint8_t * speed) {
     return false;
 }
 
 __attribute__((weak)) bool system76_ec_led_set_mode(uint8_t layer, uint8_t mode, uint8_t speed) {
+    return false;
+}
+
+__attribute__((weak)) bool system76_ec_led_save(void) {
     return false;
 }
 
@@ -333,7 +343,7 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
             if (!bootloader_unlocked) {
                 uint8_t index = data[2];
                 for (uint8_t layer = 0; layer < DYNAMIC_KEYMAP_LAYER_COUNT; layer++) {
-                    if (index == (0xF0 | layer)) {
+                    if (index == (CMD_LED_INDEX_LAYER | layer)) {
                         data[3] = layer_rgb[layer].hsv.v;
                         data[4] = RGB_MATRIX_MAXIMUM_BRIGHTNESS;
                         data[1] = 0;
@@ -350,7 +360,7 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
                     value = RGB_MATRIX_MAXIMUM_BRIGHTNESS;
                 }
                 for (uint8_t layer = 0; layer < DYNAMIC_KEYMAP_LAYER_COUNT; layer++) {
-                    if (index == (0xF0 | layer)) {
+                    if (index == (CMD_LED_INDEX_LAYER | layer)) {
                         layer_rgb[layer].hsv.v = value;
                         data[1] = 0;
                         system76_ec_rgb_layer(layer_state);
@@ -369,7 +379,7 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
                     data[1] = 0;
                 } else {
                     for (uint8_t layer = 0; layer < DYNAMIC_KEYMAP_LAYER_COUNT; layer++) {
-                        if (index == (0xF0 | layer)) {
+                        if (index == (CMD_LED_INDEX_LAYER | layer)) {
                             data[3] = layer_rgb[layer].hsv.h;
                             data[4] = layer_rgb[layer].hsv.s;
                             data[5] = 0;
@@ -395,7 +405,7 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
                     data[1] = 0;
                 } else {
                     for (uint8_t layer = 0; layer < DYNAMIC_KEYMAP_LAYER_COUNT; layer++) {
-                        if (index == (0xF0 | layer)) {
+                        if (index == (CMD_LED_INDEX_LAYER | layer)) {
                             layer_rgb[layer].hsv.h = rgb.r;
                             layer_rgb[layer].hsv.s = rgb.g;
                             // Ignore rgb.b
@@ -443,14 +453,39 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
             }
             break;
 #else   // RGB_MATRIX_CUSTOM_KB
+        case CMD_LED_GET_VALUE:
+            if (!bootloader_unlocked) {
+                if (system76_ec_led_get_value(data[2], &data[3], &data[4])) {
+                    data[1] = 0;
+                }
+            }
+            break;
+        case CMD_LED_SET_VALUE:
+            if (!bootloader_unlocked) {
+                if (system76_ec_led_set_value(data[2], data[3])) {
+                    data[1] = 0;
+                }
+            }
+            break;
         case CMD_LED_GET_MODE:
-            if (system76_ec_led_get_mode(data[2], &data[3], &data[4])) {
-                data[1] = 0;
+            if (!bootloader_unlocked) {
+                if (system76_ec_led_get_mode(data[2], &data[3], &data[4])) {
+                    data[1] = 0;
+                }
             }
             break;
         case CMD_LED_SET_MODE:
-            if (system76_ec_led_set_mode(data[2], data[3], data[4])) {
-                data[1] = 0;
+            if (!bootloader_unlocked) {
+                if (system76_ec_led_set_mode(data[2], data[3], data[4])) {
+                    data[1] = 0;
+                }
+            }
+            break;
+        case CMD_LED_SAVE:
+            if (!bootloader_unlocked) {
+                if (system76_ec_led_save()) {
+                    data[1] = 0;
+                }
             }
             break;
 #endif  // RGB_MATRIX_CUSTOM_KB
